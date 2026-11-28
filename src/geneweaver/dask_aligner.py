@@ -9,7 +9,7 @@ from src.geneweaver.parser import iter_fasta_chunks
 from src.geneweaver.numpy_aligner import encode_dna
 
 
-def _align_chunk(
+def _align_chunk_compact(
     record_id,
     combined_start,
     sequence,
@@ -17,13 +17,14 @@ def _align_chunk(
     guide,
     max_mismatches,
 ):
-    """Align a chunk, including its previous-chunk overlap."""
+    """Return matching positions and mismatch counts as compact arrays."""
     guide_array = encode_dna(guide)
     sequence_array = encode_dna(sequence)
     guide_length = len(guide_array)
 
     if len(sequence_array) < guide_length:
-        return []
+        empty = np.empty(0, dtype=np.intp)
+        return empty, empty.copy()
 
     windows = np.lib.stride_tricks.sliding_window_view(
         sequence_array, guide_length
@@ -31,44 +32,30 @@ def _align_chunk(
     mismatch_counts = np.count_nonzero(
         windows != guide_array, axis=1
     )
+
     positions = np.flatnonzero(
         mismatch_counts <= max_mismatches
     )
 
-    results = []
+    global_positions = combined_start + positions
+    valid = global_positions + guide_length > new_chunk_start
 
-    for position in positions:
-        global_position = combined_start + int(position)
+    valid_positions = positions[valid]
+    valid_mismatches = mismatch_counts[valid_positions]
 
-        # Only report windows that include new bases from this chunk.
-        if global_position + guide_length <= new_chunk_start:
-            continue
-
-        results.append({
-            "record_id": record_id,
-            "position": global_position,
-            "sequence": sequence[position:position + guide_length],
-            "mismatches": int(mismatch_counts[position]),
-        })
-
-    return results
+    return valid_positions, valid_mismatches
 
 
-def _align_chunk_batch(chunk_tasks, guide, max_mismatches):
-    """Align several independent chunks in one Dask task."""
-    batch_results = []
-
-    for chunk_task in chunk_tasks:
-        batch_results.extend(
-            _align_chunk(
-                *chunk_task,
-                guide,
-                max_mismatches,
-            )
+def _align_chunk_batch_compact(chunk_tasks, guide, max_mismatches):
+    """Align a batch and return compact arrays for each chunk."""
+    return [
+        _align_chunk_compact(
+            *chunk_task,
+            guide,
+            max_mismatches,
         )
-
-    return batch_results
-
+        for chunk_task in chunk_tasks
+    ]
 
 def _adjust_batch_size(current_size, elapsed_seconds, min_size=1, max_size=16):
     """Adjust batch size using observed end-to-end task completion time."""
@@ -91,7 +78,8 @@ def find_off_targets_dask(
 ) -> list[dict]:
     """Find off-targets using bounded Dask scheduling.
 
-    Adaptive mode adjusts task batch size using observed completion latency.
+    Workers return compact NumPy arrays. The client reconstructs the
+    public list of dictionaries in original FASTA order.
     """
     if not guide:
         raise ValueError("Guide sequence cannot be empty.")
@@ -125,8 +113,38 @@ def find_off_targets_dask(
     current_batch_size = min(16, task_batch_size) if adaptive else task_batch_size
     submission_limit = max_in_flight
 
+    def drain_completed():
+        nonlocal next_result_index
+
+        while next_result_index in completed:
+            compact_batch, batch = completed.pop(next_result_index)
+
+            if len(compact_batch) != len(batch):
+                raise RuntimeError(
+                    "Compact worker results do not match submitted chunks."
+                )
+
+            for chunk_task, compact_result in zip(batch, compact_batch):
+                record_id, combined_start, sequence, _ = chunk_task
+                positions, mismatch_counts = compact_result
+
+                for position, mismatch_count in zip(
+                    positions, mismatch_counts
+                ):
+                    local_position = int(position)
+                    results.append({
+                        "record_id": record_id,
+                        "position": combined_start + local_position,
+                        "sequence": sequence[
+                            local_position:local_position + guide_length
+                        ],
+                        "mismatches": int(mismatch_count),
+                    })
+
+            next_result_index += 1
+
     def collect_one():
-        nonlocal next_result_index, current_batch_size
+        nonlocal current_batch_size
 
         if not in_flight:
             return
@@ -142,8 +160,12 @@ def find_off_targets_dask(
                 for index, submitted in in_flight.items()
                 if submitted[0] is future
             )
+
             submitted_at = in_flight[batch_index][1]
-            completed[batch_index] = future.result()
+            batch = in_flight[batch_index][2]
+            compact_batch = future.result()
+
+            completed[batch_index] = (compact_batch, batch)
 
             if adaptive:
                 elapsed = time.perf_counter() - submitted_at
@@ -154,9 +176,7 @@ def find_off_targets_dask(
 
             del in_flight[batch_index]
 
-        while next_result_index in completed:
-            results.extend(completed.pop(next_result_index))
-            next_result_index += 1
+        drain_completed()
 
     def submit_batch(client, batch):
         nonlocal next_batch_index
@@ -165,12 +185,17 @@ def find_off_targets_dask(
             collect_one()
 
         future = client.submit(
-            _align_chunk_batch,
+            _align_chunk_batch_compact,
             batch,
             guide,
             max_mismatches,
         )
-        in_flight[next_batch_index] = (future, time.perf_counter())
+
+        in_flight[next_batch_index] = (
+            future,
+            time.perf_counter(),
+            batch,
+        )
         next_batch_index += 1
 
     cluster = LocalCluster(
@@ -224,9 +249,7 @@ def find_off_targets_dask(
             while in_flight:
                 collect_one()
 
-            while next_result_index in completed:
-                results.extend(completed.pop(next_result_index))
-                next_result_index += 1
+            drain_completed()
 
     finally:
         cluster.close()

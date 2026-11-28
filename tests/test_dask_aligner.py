@@ -2,7 +2,10 @@ from pathlib import Path
 
 import pytest
 
-from src.geneweaver.dask_aligner import find_off_targets_dask
+from src.geneweaver.dask_aligner import (
+    _align_chunk_compact,
+    find_off_targets_dask,
+)
 
 
 def test_dask_matches_numpy_reference(tmp_path):
@@ -274,3 +277,30 @@ def test_adaptive_batch_size_is_unchanged_for_moderate_tasks():
     from src.geneweaver.dask_aligner import _adjust_batch_size
 
     assert _adjust_batch_size(4, 0.50) == 4
+
+def test_compact_worker_returns_positions_and_mismatch_counts():
+    positions, mismatches = _align_chunk_compact(
+        "chr1",
+        0,
+        "TTAACCGGG",
+        3,
+        "AACCG",
+        0,
+    )
+
+    assert positions.tolist() == [2]
+    assert mismatches.tolist() == [0]
+
+
+def test_compact_worker_excludes_previous_chunk_only_match():
+    positions, mismatches = _align_chunk_compact(
+        "chr1",
+        0,
+        "TTTAACCG",
+        3,
+        "TTT",
+        0,
+    )
+
+    assert positions.size == 0
+    assert mismatches.size == 0
