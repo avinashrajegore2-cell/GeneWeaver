@@ -304,3 +304,17 @@ def test_compact_worker_excludes_previous_chunk_only_match():
 
     assert positions.size == 0
     assert mismatches.size == 0
+
+
+def test_compact_worker_preserves_mismatch_counts():
+    positions, mismatches = _align_chunk_compact(
+        "chr1",
+        0,
+        "AACCTAACGT",
+        0,
+        "AACGT",
+        2,
+    )
+
+    assert positions.tolist() == [0, 5]
+    assert mismatches.tolist() == [1, 0]
