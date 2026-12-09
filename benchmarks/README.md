@@ -377,3 +377,71 @@ Serial streaming remains the performance baseline. Dask remains an optional sche
 ### Reproducing the 50M experiment
 
     .\.venv-cuda\Scripts\python.exe .\benchmarks\benchmark_dask.py --reference-size 50000000 --chunk-size 100000 --workers 1 2 --batch-sizes 8 16 --scheduling-modes fixed adaptive --repeats 3 --output "$env:TEMP\geneweaver_serial_dask_50m_threads.csv"
+
+## Compact Dask Result Serialization Experiment
+
+### Configuration
+
+- Synthetic DNA reference: 5 million base pairs.
+- Guide length: 10 base pairs.
+- Maximum mismatches: 3.
+- Chunk size: 100,000 base pairs.
+- Dask workers: 1.
+- Initial task batch size: 1.
+- Scheduling mode: fixed.
+- Worker execution: local threads (`processes=False`).
+- Repetitions: 3 per configuration.
+- Matching results: 17,824.
+- Every Dask result was verified against the streaming reference.
+
+The 10-base guide was used temporarily to produce a higher number
+of matches and better exercise result collection and serialization.
+The benchmark script was restored to its original 20-base guide
+after the experiment.
+
+### Results
+
+| Metric | Original dictionary results | Compact NumPy results |
+|---|---:|---:|
+| Dask median runtime | 2.7867 s | 2.5234 s |
+| Client traced peak memory | 17.40 MB | 17.50 MB |
+| Process-tree RSS | 122.96 MB | 122.51 MB |
+| Matches found | 17,824 | 17,824 |
+
+### Analysis
+
+The compact-result implementation was approximately 9.45% faster
+than the original implementation in this experiment.
+
+Client traced peak memory was approximately 0.6% higher, while
+process-tree RSS was approximately 0.4% lower. These differences
+are small and do not establish a meaningful memory reduction.
+
+The streaming serial median was 1.2260 seconds in the baseline
+run and 1.1712 seconds in the compact run. Dask remained slower
+than serial streaming in both runs.
+
+### Interpretation and limitations
+
+The results suggest that returning compact NumPy arrays from
+Dask workers may improve runtime when collecting a larger number
+of matching results.
+
+However, this experiment does not demonstrate a memory
+optimization. The observed memory differences are too small
+to establish a reliable improvement.
+
+This was a single-machine, thread-based experiment with one
+worker and one fixed scheduling configuration. Three repetitions
+were used, and the results are workload- and environment-dependent.
+
+The benchmark used a temporary 10-base guide. The benchmark
+script was subsequently restored to its original 20-base guide,
+so reproducing this exact experiment requires temporarily
+changing the guide in `generate_fasta()` to `ACGTACGTAC`
+and restoring it afterward.
+
+Further testing across larger result sets, worker counts,
+and process-based execution is needed before drawing broader
+conclusions.
+
