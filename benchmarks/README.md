@@ -533,3 +533,78 @@ worker counts, or process-based execution.
 The benchmark guide was temporarily changed to
 `ACGTACGTAC` for this experiment and restored to the original
 20-base guide afterward.
+
+## Dask Thread versus Process Execution Experiment
+
+### Configuration
+
+- Synthetic DNA reference: 500,020 base pairs.
+- Guide length: 10 base pairs.
+- Maximum mismatches: 3.
+- Matching results: 1,743.
+- Chunk size: 50,000 base pairs.
+- Worker counts: 1 and 2.
+- Initial task batch size: 1.
+- Scheduling mode: fixed.
+- Repetitions: 3 per configuration.
+- Thread execution: local Dask threads (`processes=False`).
+- Process execution: separate Dask worker processes (`processes=True`).
+
+All configurations passed result verification and found exactly
+1,743 matches.
+
+### Results
+
+| Execution mode | Workers | Median Dask runtime | Client traced peak | Process-tree RSS |
+|---|---:|---:|---:|---:|
+| Threads | 1 | 0.5284 s | 3.10 MB | 77.31 MB |
+| Threads | 2 | 0.5422 s | 3.92 MB | 81.59 MB |
+| Processes | 1 | 2.6769 s | 2.88 MB | 151.68 MB |
+| Processes | 2 | 3.3080 s | 2.69 MB | 225.79 MB |
+
+The serial streaming median was 0.1321 seconds in the thread
+benchmark run and 0.1322 seconds in the process benchmark run.
+
+### Analysis
+
+For this workload, one thread worker was the fastest Dask
+configuration.
+
+Increasing the thread worker count from one to two increased
+median runtime by approximately 2.6% and process-tree RSS
+by approximately 5.5%.
+
+Using one process worker instead of one thread worker increased
+median runtime by approximately 406.8% and process-tree RSS
+by approximately 96.2%.
+
+Increasing the process worker count from one to two increased
+median runtime by approximately 23.6% and process-tree RSS
+by approximately 48.8%.
+
+The lower client-traced allocation in process mode does not
+indicate lower total worker memory use. `tracemalloc` measures
+the benchmark client process, while process-tree RSS includes
+the benchmark process and its descendants.
+
+### Decision and limitations
+
+For this tested workload, thread-based execution with one
+worker was preferable. Adding a second worker did not improve
+runtime in either execution mode.
+
+These results apply to one machine, a 500,020-base synthetic
+reference, a 10-base guide, 50,000-base chunks, batch size 1,
+fixed scheduling, and three repetitions. They do not establish
+that threads are universally faster than processes.
+
+The benchmark uses a synthetic high-match workload. Different
+reference sizes, guide lengths, chunk sizes, batch sizes,
+scheduling modes, and hardware may produce different results.
+
+Process-tree RSS is sampled and may miss brief peaks. Summed
+RSS may also count shared memory pages more than once.
+
+The benchmark guide was temporarily changed to
+`ACGTACGTAC` for this experiment and restored to the original
+20-base guide afterward.
