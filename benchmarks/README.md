@@ -608,3 +608,100 @@ RSS may also count shared memory pages more than once.
 The benchmark guide was temporarily changed to
 `ACGTACGTAC` for this experiment and restored to the original
 20-base guide afterward.
+
+## Fixed versus Adaptive Dask Scheduling Experiment
+
+### Configuration
+
+Two scheduling experiments were conducted using the same synthetic
+500,020-base reference and 50,000-base chunks.
+
+Both experiments used thread-based Dask workers, three repetitions,
+and an initial task batch size of 4.
+
+The original 20-base guide was used for the low-match experiment.
+A temporary 10-base guide (`ACGTACGTAC`) was used for the
+high-match experiment and restored afterward.
+
+### Low-match results
+
+- Guide length: 20 bases.
+- Matches: 2.
+- Worker counts: 1 and 2.
+- Scheduling modes: fixed and adaptive.
+- Serial streaming median: 0.0944 seconds.
+
+| Scheduling | Workers | Median runtime | Traced peak | Process-tree RSS |
+|---|---:|---:|---:|---:|
+| Fixed | 1 | 0.3533 s | 3.28 MB | 75.38 MB |
+| Fixed | 2 | 0.3492 s | 4.93 MB | 77.51 MB |
+| Adaptive | 1 | 0.3087 s | 3.20 MB | 78.53 MB |
+| Adaptive | 2 | 0.3597 s | 4.92 MB | 81.39 MB |
+
+Adaptive scheduling with one worker was approximately 12.6%
+faster than fixed scheduling with one worker.
+
+With two workers, adaptive scheduling was approximately 3.0%
+slower than fixed scheduling.
+
+### High-match results
+
+- Guide length: 10 bases.
+- Matches: 1,743.
+- Worker count: 1.
+- Scheduling modes: fixed and adaptive.
+- Serial streaming median: 0.1111 seconds.
+
+| Scheduling | Workers | Median runtime | Traced peak | Process-tree RSS |
+|---|---:|---:|---:|---:|
+| Fixed | 1 | 0.4034 s | 3.45 MB | 77.38 MB |
+| Adaptive | 1 | 0.3397 s | 2.96 MB | 79.48 MB |
+
+Adaptive scheduling was approximately 15.8% faster than fixed
+scheduling in this high-match experiment.
+
+### Analysis
+
+Adaptive scheduling performed better than fixed scheduling
+in both one-worker experiments.
+
+However, the two-worker low-match experiment showed that
+adaptive scheduling was not consistently faster.
+
+The adaptive one-worker configurations also used more
+process-tree RSS than their fixed one-worker counterparts:
+approximately 4.2% more in the low-match experiment and
+2.7% more in the high-match experiment.
+
+All configurations passed result verification.
+
+### Decision and limitations
+
+The results are promising for adaptive scheduling with one
+worker, but they are not sufficient to establish a universally
+optimal scheduling strategy.
+
+The experiments were conducted on one machine using synthetic
+references, 50,000-base chunks, batch size 4, and three repetitions.
+The high-match comparison tested only one worker count.
+
+The first fixed-mode trial in the high-match experiment was
+noticeably slower than its subsequent trials, indicating possible
+startup or warm-up effects.
+
+Dask execution was slower than serial streaming in every tested
+configuration. Adaptive scheduling reduced measured Dask runtime in the one-worker comparisons, but did not make Dask faster than the serial baseline for these workloads.
+
+Process-tree RSS is sampled and may miss brief peaks. Summed
+RSS may also count shared memory pages more than once.
+Client-traced memory measures Python allocations in the
+benchmark client process, not total worker memory.
+
+The benchmark guide was restored to its original 20-base
+sequence after the high-match experiment.
+
+Results are saved in:
+
+- `fixed_vs_adaptive_500k.csv`
+- `fixed_vs_adaptive_high_match_500k.csv`
+
