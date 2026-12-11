@@ -1,4 +1,5 @@
-﻿# GeneWeaver Benchmark Report
+﻿# GeneWeaver: GPU-Accelerated CRISPR Alignment Engine
+
 
 ## CPU vs NumPy Alignment
 
