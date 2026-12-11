@@ -445,3 +445,91 @@ Further testing across larger result sets, worker counts,
 and process-based execution is needed before drawing broader
 conclusions.
 
+## Incremental Mismatch Counting Memory Experiment
+
+### Configuration
+
+- Synthetic DNA reference: 5 million base pairs.
+- Guide length: 10 base pairs.
+- Maximum mismatches: 3.
+- Chunk size: 100,000 base pairs.
+- Dask workers: 1.
+- Initial task batch size: 1.
+- Scheduling mode: fixed.
+- Worker execution: local threads (`processes=False`).
+- Repetitions: 3 per configuration.
+- Matching results: 17,824.
+- Every Dask result passed correctness verification.
+
+The benchmark used the same compact-result serialization
+implementation in both configurations. Only the mismatch-count
+calculation inside the compact worker was changed.
+
+### Results
+
+| Metric | Original calculation | Incremental calculation |
+|---|---:|---:|
+| Dask median runtime | 2.6154 s | 2.6887 s |
+| Client traced peak memory | 17.94 MB | 16.87 MB |
+| Process-tree RSS | 117.71 MB | 121.53 MB |
+| Matches found | 17,824 | 17,824 |
+
+The serial streaming medians were 1.2325 seconds for the
+original calculation and 1.2344 seconds for the incremental
+calculation.
+
+### Implementation
+
+The original calculation creates a Boolean comparison
+temporary for all sliding windows:
+
+    mismatch_counts = np.count_nonzero(
+        windows != guide_array, axis=1
+    )
+
+The experimental implementation accumulates mismatches
+one guide position at a time:
+
+    mismatch_counts = np.zeros(windows.shape[0], dtype=np.intp)
+
+    for offset, guide_base in enumerate(guide_array):
+        mismatch_counts += windows[:, offset] != guide_base
+
+The incremental implementation avoids constructing the
+full two-dimensional Boolean comparison array. It instead
+uses a one-dimensional mismatch-count array and creates
+temporary Boolean arrays during each guide-position iteration.
+
+### Analysis
+
+The incremental implementation reduced client traced peak
+memory by approximately 6.0%, but increased median Dask
+runtime by approximately 2.8%.
+
+Process-tree RSS increased by approximately 3.2%, so the
+experiment did not demonstrate a reduction in overall
+process memory usage.
+
+Both implementations found exactly 17,824 matches and
+passed correctness verification.
+
+### Decision and limitations
+
+The incremental mismatch-count implementation was rejected
+and was not retained in the codebase. The original
+`np.count_nonzero` implementation remains in use.
+
+The reduction in traced Python allocation was modest and
+did not translate into lower process-tree RSS. The runtime
+trade-off was also unfavorable for this workload.
+
+These results apply to one machine, one worker, thread-based
+execution, one fixed scheduling configuration, and three
+repetitions. RSS measurements are sampled and may miss brief
+peaks. The results do not establish how the implementation
+would behave with different guide lengths, chunk sizes,
+worker counts, or process-based execution.
+
+The benchmark guide was temporarily changed to
+`ACGTACGTAC` for this experiment and restored to the original
+20-base guide afterward.
