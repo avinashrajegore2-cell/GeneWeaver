@@ -75,6 +75,7 @@ def find_off_targets_dask(
     max_in_flight: int | None = None,
     processes: bool = False,
     adaptive: bool = False,
+    telemetry: dict | None = None,
 ) -> list[dict]:
     """Find off-targets using bounded Dask scheduling.
 
@@ -112,6 +113,11 @@ def find_off_targets_dask(
 
     current_batch_size = min(16, task_batch_size) if adaptive else task_batch_size
     submission_limit = max_in_flight
+    observed_batch_sizes = []
+    increases = 0
+    decreases = 0
+    unchanged = 0
+    adjustments = 0
 
     def drain_completed():
         nonlocal next_result_index
@@ -144,7 +150,8 @@ def find_off_targets_dask(
             next_result_index += 1
 
     def collect_one():
-        nonlocal current_batch_size
+        nonlocal current_batch_size, increases, decreases
+        nonlocal unchanged, adjustments
 
         if not in_flight:
             return
@@ -169,10 +176,18 @@ def find_off_targets_dask(
 
             if adaptive:
                 elapsed = time.perf_counter() - submitted_at
+                previous_size = current_batch_size
+                adjustments += 1
                 current_batch_size = _adjust_batch_size(
                     current_batch_size,
                     elapsed,
                 )
+                if current_batch_size > previous_size:
+                    increases += 1
+                elif current_batch_size < previous_size:
+                    decreases += 1
+                else:
+                    unchanged += 1
 
             del in_flight[batch_index]
 
@@ -184,6 +199,7 @@ def find_off_targets_dask(
         while len(in_flight) + len(completed) >= submission_limit:
             collect_one()
 
+        observed_batch_sizes.append(len(batch))
         future = client.submit(
             _align_chunk_batch_compact,
             batch,
@@ -253,5 +269,22 @@ def find_off_targets_dask(
 
     finally:
         cluster.close()
+
+    if telemetry is not None:
+        telemetry.clear()
+        telemetry.update({
+            "batches_submitted": len(observed_batch_sizes),
+            "batch_sizes": observed_batch_sizes.copy(),
+            "min_batch_size": min(observed_batch_sizes, default=0),
+            "max_batch_size": max(observed_batch_sizes, default=0),
+            "average_batch_size": (
+                sum(observed_batch_sizes) / len(observed_batch_sizes)
+                if observed_batch_sizes else 0.0
+            ),
+            "batch_size_increases": increases,
+            "batch_size_decreases": decreases,
+            "batch_size_unchanged": unchanged,
+            "batch_size_adjustments": adjustments,
+        })
 
     return results

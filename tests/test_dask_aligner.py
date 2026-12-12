@@ -318,3 +318,42 @@ def test_compact_worker_preserves_mismatch_counts():
 
     assert positions.tolist() == [0, 5]
     assert mismatches.tolist() == [1, 0]
+
+
+def test_adaptive_scheduler_reports_batch_telemetry(tmp_path):
+    from src.geneweaver.dask_aligner import find_off_targets_dask
+
+    fasta_path = tmp_path / "telemetry_test.fasta"
+    fasta_path.write_text(
+        ">chr1\n" + "A" * 200 + "\n",
+        encoding="utf-8",
+    )
+
+    telemetry = {}
+
+    results = find_off_targets_dask(
+        fasta_path,
+        guide="AAAA",
+        max_mismatches=0,
+        chunk_size=20,
+        n_workers=1,
+        task_batch_size=2,
+        max_in_flight=2,
+        adaptive=True,
+        telemetry=telemetry,
+    )
+
+    assert len(results) == 197
+    assert telemetry["batches_submitted"] > 0
+    assert len(telemetry["batch_sizes"]) == telemetry["batches_submitted"]
+    assert telemetry["min_batch_size"] == min(telemetry["batch_sizes"])
+    assert telemetry["max_batch_size"] == max(telemetry["batch_sizes"])
+    assert telemetry["average_batch_size"] == (
+        sum(telemetry["batch_sizes"]) / len(telemetry["batch_sizes"])
+    )
+    assert (
+        telemetry["batch_size_increases"]
+        + telemetry["batch_size_decreases"]
+        + telemetry["batch_size_unchanged"]
+        == telemetry["batch_size_adjustments"]
+    )

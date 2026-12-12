@@ -303,6 +303,7 @@ def main():
                     trial_memories = []
                     trial_process_tree_memories = []
                     match_count = None
+                    telemetry_trials = []
 
                     print(
                         f"Testing mode={scheduling_mode}, "
@@ -311,6 +312,7 @@ def main():
                     )
 
                     for trial in range(1, args.repeats + 1):
+                        trial_telemetry = {}
                         with ProcessTreeMemorySampler() as memory_sampler:
                             dask_results, elapsed, peak_memory = measure(
                                 lambda: find_off_targets_dask(
@@ -322,6 +324,7 @@ def main():
                                     task_batch_size=batch_size,
                                     processes=args.processes,
                                     adaptive=adaptive,
+                                    telemetry=trial_telemetry,
                                 )
                             )
 
@@ -348,6 +351,7 @@ def main():
                             memory_sampler.peak_mb
                         )
                         match_count = len(dask_results)
+                        telemetry_trials.append(trial_telemetry.copy())
 
                         print(
                             f"  Trial {trial}/{args.repeats}: "
@@ -361,7 +365,39 @@ def main():
                         trial_memories,
                     )
 
+                    observed_batch_sizes = [
+                        size
+                        for trial_data in telemetry_trials
+                        for size in trial_data["batch_sizes"]
+                    ]
+                    total_batches_submitted = sum(
+                        item["batches_submitted"]
+                        for item in telemetry_trials
+                    )
+                    total_increases = sum(
+                        item["batch_size_increases"]
+                        for item in telemetry_trials
+                    )
+                    total_decreases = sum(
+                        item["batch_size_decreases"]
+                        for item in telemetry_trials
+                    )
+                    total_unchanged = sum(
+                        item["batch_size_unchanged"]
+                        for item in telemetry_trials
+                    )
+
                     summary_rows.append({
+                        "total_batches_submitted": total_batches_submitted,
+                        "observed_min_batch_size": min(observed_batch_sizes, default=0),
+                        "observed_max_batch_size": max(observed_batch_sizes, default=0),
+                        "observed_average_batch_size": (
+                            sum(observed_batch_sizes) / len(observed_batch_sizes)
+                            if observed_batch_sizes else 0.0
+                        ),
+                        "total_batch_size_increases": total_increases,
+                        "total_batch_size_decreases": total_decreases,
+                        "total_batch_size_unchanged": total_unchanged,
                         "scheduling_mode": scheduling_mode,
                         "reference_size": args.reference_size,
                         "chunk_size": args.chunk_size,
