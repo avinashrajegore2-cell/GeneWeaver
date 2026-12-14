@@ -97,3 +97,81 @@ def test_rejects_invalid_chunk_size(tmp_path):
 
     with pytest.raises(ValueError, match="chunk_size"):
         find_off_targets_streaming(fasta, "AC", chunk_size=0)
+
+
+def test_progress_callback_reports_each_chunk(tmp_path):
+    fasta = tmp_path / "progress.fasta"
+    fasta.write_text(
+        ">gene1\nACGTACGT\n>gene2\nTTTT\n",
+        encoding="utf-8",
+    )
+
+    events = []
+
+    find_off_targets_streaming(
+        fasta,
+        "ACGT",
+        max_mismatches=0,
+        chunk_size=4,
+        progress_callback=events.append,
+    )
+
+    assert len(events) == 3
+    assert [event["record_id"] for event in events] == [
+        "gene1", "gene1", "gene2"
+    ]
+
+
+def test_progress_callback_reports_cumulative_bases(tmp_path):
+    fasta = tmp_path / "progress.fasta"
+    fasta.write_text(
+        ">gene1\nACGTACGT\n>gene2\nTTTT\n",
+        encoding="utf-8",
+    )
+
+    events = []
+
+    find_off_targets_streaming(
+        fasta,
+        "ACGT",
+        chunk_size=4,
+        progress_callback=events.append,
+    )
+
+    assert [event["processed_bases"] for event in events] == [
+        4, 8, 12
+    ]
+
+
+def test_progress_callback_preserves_alignment_results(tmp_path):
+    fasta = tmp_path / "progress.fasta"
+    fasta.write_text(
+        ">gene1\nACGTACGT\n",
+        encoding="utf-8",
+    )
+
+    without_callback = find_off_targets_streaming(
+        fasta, "ACGT", max_mismatches=1, chunk_size=4
+    )
+
+    events = []
+    with_callback = find_off_targets_streaming(
+        fasta,
+        "ACGT",
+        max_mismatches=1,
+        chunk_size=4,
+        progress_callback=events.append,
+    )
+
+    assert with_callback == without_callback
+    assert events
+
+
+def test_rejects_non_callable_progress_callback(tmp_path):
+    fasta = tmp_path / "progress.fasta"
+    fasta.write_text(">gene1\nACGT\n", encoding="utf-8")
+
+    with pytest.raises(TypeError, match="progress_callback"):
+        find_off_targets_streaming(
+            fasta, "ACGT", progress_callback="not callable"
+        )

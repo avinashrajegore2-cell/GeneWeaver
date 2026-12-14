@@ -9,6 +9,7 @@ def find_off_targets_streaming(
     guide: str,
     max_mismatches: int = 3,
     chunk_size: int = 100_000,
+    progress_callback=None,
 ) -> list[dict]:
     """Find off-targets directly from a FASTA file using bounded chunks."""
 
@@ -21,11 +22,15 @@ def find_off_targets_streaming(
     if chunk_size <= 0:
         raise ValueError("chunk_size must be greater than zero.")
 
+    if progress_callback is not None and not callable(progress_callback):
+        raise TypeError("progress_callback must be callable.")
+
     guide = guide.upper()
     guide_array = encode_dna(guide)
     guide_length = len(guide_array)
 
     results = []
+    processed_bases = 0
 
     current_record = None
     carryover = ""
@@ -89,6 +94,16 @@ def find_off_targets_streaming(
         carryover_start = (
             chunk_start + len(sequence) - len(carryover)
         )
+
+        processed_bases += len(sequence)
+
+        if progress_callback is not None:
+            progress_callback({
+                "record_id": record_id,
+                "processed_bases": processed_bases,
+                "chunk_bases": len(sequence),
+                "chunk_start": chunk_start,
+            })
 
     return results
 
