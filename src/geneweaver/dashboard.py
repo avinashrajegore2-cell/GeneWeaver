@@ -1,4 +1,6 @@
 from pathlib import Path
+import shutil
+import subprocess
 
 from numba import cuda
 from textual.app import App, ComposeResult
@@ -11,8 +13,9 @@ from textual.widgets import (
     Input, Button, Select
 )
 
-from src.geneweaver.streaming_aligner import find_off_targets_streaming
-from src.geneweaver.gpu_streaming_aligner import find_off_targets_gpu_streaming
+from geneweaver.streaming_aligner import find_off_targets_streaming
+from geneweaver.gpu_strand_aligner import find_off_targets_both_strands
+from geneweaver.gpu_strand_aligner import reverse_complement
 
 
 class GeneWeaverDashboard(App):
@@ -102,7 +105,7 @@ class GeneWeaverDashboard(App):
                     id="gpu",
                 )
                 yield Static(
-                    "GPU metrics: Not yet connected",
+                    self.get_gpu_metrics(),
                     id="gpu-metrics",
                 )
 
@@ -171,15 +174,10 @@ class GeneWeaverDashboard(App):
                 use_gpu = engine == "gpu"
 
             if use_gpu:
-                results = find_off_targets_gpu_streaming(
-                    file_path,
-                    guide,
-                    max_mismatches=max_mismatches,
-                    progress_callback=lambda event: self.call_from_thread(
-                        self.update_progress, event
-                    ),
+                results = find_off_targets_both_strands(
+                    file_path, guide, max_mismatches=max_mismatches
                 )
-                engine_name = "GPU streaming"
+                engine_name = "GPU both-strand streaming"
             else:
                 results = find_off_targets_streaming(
                     file_path,
@@ -212,65 +210,36 @@ class GeneWeaverDashboard(App):
         )
 
     def alignment_finished(self, results, engine_name):
-        self.query_one("#engine-status", Static).update(
-            f"Engine: {engine_name}"
-        )
-        self.query_one("#matches", Static).update(
-            f"Matches: {len(results)}"
-        )
-        self.query_one("#status", Static).update("Status: Complete")
-        self.query_one("#progress", ProgressBar).update(
-            total=1, progress=1
-        )
-        self.query_one("#progress-label", Static).update(
-            "Alignment completed."
-        )
+        self.query_one("#engine-status", Static).update(f"Engine: {engine_name}")
+        self.query_one("#matches", Static).update(f"Matches: {len(results)}")
 
-        if results:
-            output = Text()
-            guide = self.query_one("#guide", Input).value.strip().upper()
+        output = Text()
+        guide = self.query_one("#guide", Input).value.strip().upper()
 
-            for index, result in enumerate(results[:30]):
-                record_id = result.get("record_id", "N/A")
-                position = result.get("position", "N/A")
-                sequence = result.get("sequence", "")
-                mismatches = result.get("mismatches", "N/A")
+        for result in results[:30]:
+            sequence = result["sequence"]
+            strand = result.get("strand", "+")
+            display_guide = reverse_complement(guide) if strand == "-" else guide
 
-                output.append(
-                    f"Record: {record_id} | Position: {position} | "
-                    f"Mismatches: {mismatches}\n"
-                )
-                output.append("Guide:   ")
-                output.append(guide + "\n")
-                output.append("Target:  ")
+            output.append(
+                f"Position: {result['position']} | Strand: {strand} | "
+                f"Mismatches: {result['mismatches']}\n"
+            )
 
-                target_start = len(output)
-                output.append(sequence)
+            for index, base in enumerate(sequence):
+                if index < len(display_guide) and base != display_guide[index]:
+                    output.append(base, style="bold red")
+                else:
+                    output.append(base)
+            output.append("\\n\\n")
 
-                for base_index, (guide_base, target_base) in enumerate(
-                    zip(guide, sequence)
-                ):
-                    if guide_base != target_base:
-                        output.spans.append(
-                            Span(
-                                target_start + base_index,
-                                target_start + base_index + 1,
-                                style="bold red",
-                            )
-                        )
-
-                output.append("\n")
-                if index < min(len(results), 30) - 1:
-                    output.append("\n")
-
-            if len(results) > 30:
-                output.append(
-                    f"\n... and {len(results) - 30} more matches"
-                )
-        else:
-            output = "No off-target matches found."
+        if not results:
+            output.append("No off-target matches found.")
 
         self.query_one("#results", Static).update(output)
+        self.query_one("#progress-label", Static).update("Alignment complete.")
+        self.query_one("#progress", ProgressBar).update(progress=100)
+        self.set_status("Ready")
         self.query_one("#start", Button).disabled = False
 
     def alignment_failed(self, error):
@@ -280,6 +249,40 @@ class GeneWeaverDashboard(App):
         )
         self.query_one("#results", Static).update(error)
         self.query_one("#start", Button).disabled = False
+
+    def on_mount(self):
+        self.set_interval(2.0, self.refresh_gpu_metrics)
+
+    def refresh_gpu_metrics(self):
+        self.query_one("#gpu-metrics", Static).update(self.get_gpu_metrics())
+
+    def get_gpu_metrics(self):
+        if not cuda.is_available():
+            return "GPU metrics: CUDA device unavailable"
+        if not shutil.which("nvidia-smi"):
+            return "GPU metrics: nvidia-smi unavailable"
+        try:
+            result = subprocess.run(
+                [
+                    "nvidia-smi",
+                    "--query-gpu=utilization.gpu,memory.used,memory.total",
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=True,
+            )
+            values = [v.strip() for v in result.stdout.strip().split(",")]
+            if len(values) != 3:
+                return "GPU metrics: Unexpected NVIDIA response"
+            utilization, used, total = values
+            return (
+                f"GPU utilization: {utilization}%\n"
+                f"GPU memory: {used} / {total} MiB"
+            )
+        except (subprocess.SubprocessError, OSError, ValueError):
+            return "GPU metrics: Unable to retrieve telemetry"
 
     def set_status(self, message):
         self.query_one("#status", Static).update(f"Status: {message}")
