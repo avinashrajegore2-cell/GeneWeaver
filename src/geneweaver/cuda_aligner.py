@@ -26,24 +26,29 @@ def count_mismatches_kernel(reference, guide, mismatch_counts):
 
 
 def encode_dna(sequence: str) -> np.ndarray:
-    """Encode DNA bases as uint8 values."""
-    base_map = {
-        "A": 0,
-        "C": 1,
-        "G": 2,
-        "T": 3,
-        "N": 4,
-    }
+    base_lookup = np.full(256, 255, dtype=np.uint8)
 
-    sequence = sequence.upper()
+    base_lookup[ord("A")] = 0
+    base_lookup[ord("C")] = 1
+    base_lookup[ord("G")] = 2
+    base_lookup[ord("T")] = 3
+    base_lookup[ord("N")] = 4
 
     try:
-        return np.array(
-            [base_map[base] for base in sequence],
-            dtype=np.uint8,
-        )
-    except KeyError as error:
-        raise ValueError(f"Invalid DNA base: {error.args[0]}") from error
+        sequence_bytes = sequence.upper().encode("ascii")
+    except UnicodeEncodeError as error:
+        raise ValueError("Invalid DNA base: non-ASCII character") from error
+
+    encoded = np.frombuffer(sequence_bytes, dtype=np.uint8)
+    result = base_lookup[encoded]
+
+    invalid_positions = np.flatnonzero(result == 255)
+
+    if invalid_positions.size:
+        invalid_base = chr(sequence_bytes[invalid_positions[0]])
+        raise ValueError(f"Invalid DNA base: {invalid_base}")
+
+    return result.copy()
 
 
 def find_off_targets_cuda(
