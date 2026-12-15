@@ -2,7 +2,6 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from numba import cuda
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
 from rich.text import Text
@@ -14,8 +13,14 @@ from textual.widgets import (
 )
 
 from geneweaver.streaming_aligner import find_off_targets_streaming
-from geneweaver.gpu_strand_aligner import find_off_targets_both_strands
-from geneweaver.gpu_strand_aligner import reverse_complement
+
+
+def cuda_available():
+    try:
+        from numba import cuda
+        return cuda.is_available()
+    except Exception:
+        return False
 
 
 class GeneWeaverDashboard(App):
@@ -101,7 +106,7 @@ class GeneWeaverDashboard(App):
             with Vertical(classes="panel"):
                 yield Static("GPU MONITOR", classes="heading")
                 yield Static(
-                    f"CUDA available: {'Yes' if cuda.is_available() else 'No'}",
+                    f"CUDA available: {'Yes' if cuda_available() else 'No'}",
                     id="gpu",
                 )
                 yield Static(
@@ -145,7 +150,7 @@ class GeneWeaverDashboard(App):
             self.set_status("Error: Mismatches must be a non-negative integer.")
             return
 
-        if engine == "gpu" and not cuda.is_available():
+        if engine == "gpu" and not cuda_available():
             self.set_status("Error: CUDA GPU is not available.")
             return
 
@@ -169,11 +174,12 @@ class GeneWeaverDashboard(App):
     def execute_alignment(self, file_path, guide, max_mismatches, engine):
         try:
             if engine == "auto":
-                use_gpu = cuda.is_available()
+                use_gpu = cuda_available()
             else:
                 use_gpu = engine == "gpu"
 
             if use_gpu:
+                from geneweaver.gpu_strand_aligner import find_off_targets_both_strands
                 results = find_off_targets_both_strands(
                     file_path, guide, max_mismatches=max_mismatches
                 )
@@ -219,8 +225,10 @@ class GeneWeaverDashboard(App):
         for result in results[:30]:
             sequence = result["sequence"]
             strand = result.get("strand", "+")
-            display_guide = reverse_complement(guide) if strand == "-" else guide
-
+            display_guide = (
+                guide.translate(str.maketrans("ACGTN", "TGCAN"))[::-1]
+                if strand == "-" else guide
+            )
             output.append(
                 f"Position: {result['position']} | Strand: {strand} | "
                 f"Mismatches: {result['mismatches']}\n"
@@ -231,7 +239,7 @@ class GeneWeaverDashboard(App):
                     output.append(base, style="bold red")
                 else:
                     output.append(base)
-            output.append("\\n\\n")
+            output.append("\n\n")
 
         if not results:
             output.append("No off-target matches found.")
@@ -257,7 +265,7 @@ class GeneWeaverDashboard(App):
         self.query_one("#gpu-metrics", Static).update(self.get_gpu_metrics())
 
     def get_gpu_metrics(self):
-        if not cuda.is_available():
+        if not cuda_available():
             return "GPU metrics: CUDA device unavailable"
         if not shutil.which("nvidia-smi"):
             return "GPU metrics: nvidia-smi unavailable"

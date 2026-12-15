@@ -1,7 +1,7 @@
 import numpy as np
 
-from src.geneweaver.numpy_aligner import encode_dna
-from src.geneweaver.parser import iter_fasta_chunks
+from geneweaver.numpy_aligner import encode_dna
+from geneweaver.parser import iter_fasta_chunks
 
 
 def find_off_targets_streaming(
