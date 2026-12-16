@@ -13,7 +13,7 @@ def find_off_targets_gpu_streaming(
     file_path,
     guide: str,
     max_mismatches: int = 3,
-    chunk_size: int = 1_000_000,
+    chunk_size: int = 8_000_000,
     progress_callback=None,
 ) -> list[dict]:
     """Find off-targets from a FASTA file using bounded CUDA chunks."""
